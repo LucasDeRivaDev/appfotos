@@ -22,6 +22,9 @@ function reducer(state, action) {
     case 'UPDATE_HORARIO': return { ...state, horarioLaboral: action.payload };
     case 'ADD_BLOQUEO': return { ...state, bloqueos: [...state.bloqueos, action.payload] };
     case 'DELETE_BLOQUEO': return { ...state, bloqueos: state.bloqueos.filter(b => b.id !== action.id) };
+    // TURNOS TRABAJO PRINCIPAL
+    case 'ADD_TURNO_PRINCIPAL': return { ...state, turnosPrincipal: [...state.turnosPrincipal, action.payload] };
+    case 'DELETE_TURNO_PRINCIPAL': return { ...state, turnosPrincipal: state.turnosPrincipal.filter(t => t.id !== action.id) };
     // RESERVAS
     case 'ADD_RESERVA': return { ...state, reservasSolicitudes: [...state.reservasSolicitudes, action.payload] };
     case 'UPDATE_RESERVA': return { ...state, reservasSolicitudes: state.reservasSolicitudes.map(r => r.id === action.payload.id ? action.payload : r) };

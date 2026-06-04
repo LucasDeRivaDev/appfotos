@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Trash2, Clock, Ban } from 'lucide-react';
+import { Plus, Trash2, Clock, Ban, Briefcase } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { genId, formatDate } from '../../utils/storage';
 import { Input } from '../../components/ui/Input';
@@ -18,8 +18,10 @@ export default function Horario() {
   const { state, dispatch } = useApp();
   const horario = state.horarioLaboral;
   const bloqueos = state.bloqueos;
+  const turnos = state.turnosPrincipal || [];
 
   const [nuevoBloqueo, setNuevoBloqueo] = useState({ desde: '', hasta: '', motivo: '' });
+  const [nuevoTurno, setNuevoTurno] = useState({ fecha: '', desde: '', hasta: '', descripcion: '' });
 
   const updateDia = (dia, campo, valor) => {
     dispatch({ type: 'UPDATE_HORARIO', payload: { ...horario, [dia]: { ...horario[dia], [campo]: valor } } });
@@ -31,14 +33,23 @@ export default function Horario() {
     setNuevoBloqueo({ desde: '', hasta: '', motivo: '' });
   };
 
+  const addTurno = () => {
+    if (!nuevoTurno.fecha || !nuevoTurno.desde || !nuevoTurno.hasta) return;
+    dispatch({ type: 'ADD_TURNO_PRINCIPAL', payload: { ...nuevoTurno, id: genId('tp') } });
+    setNuevoTurno({ fecha: '', desde: '', hasta: '', descripcion: '' });
+  };
+
+  // Agrupar turnos por fecha para mostrarlos ordenados
+  const turnosOrdenados = [...turnos].sort((a, b) => a.fecha.localeCompare(b.fecha));
+
   return (
     <div className="space-y-6 max-w-3xl">
       <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Horario laboral</h1>
 
-      {/* Horario semanal */}
+      {/* Horario semanal del estudio */}
       <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5">
         <h2 className="font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-          <Clock size={16} className="text-fuchsia-500" /> Días y horarios
+          <Clock size={16} className="text-fuchsia-500" /> Días y horarios del estudio
         </h2>
         <div className="space-y-3">
           {DIAS.map(({ key, label }) => {
@@ -65,6 +76,66 @@ export default function Horario() {
             );
           })}
         </div>
+      </div>
+
+      {/* Turnos trabajo principal */}
+      <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5">
+        <h2 className="font-semibold text-gray-900 dark:text-white mb-1 flex items-center gap-2">
+          <Briefcase size={16} className="text-orange-500" /> Turnos de trabajo principal
+        </h2>
+        <p className="text-sm text-gray-400 mb-4">
+          Cargá los días y horarios que trabajás en tu otro trabajo. Esas horas se van a bloquear automáticamente en la reserva online.
+        </p>
+
+        {/* Formulario agregar turno */}
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4 p-4 bg-orange-50 dark:bg-orange-900/10 rounded-xl">
+          <div className="flex flex-col gap-1">
+            <label className="text-xs font-medium text-gray-500">Fecha</label>
+            <input type="date" value={nuevoTurno.fecha} onChange={e => setNuevoTurno(t => ({ ...t, fecha: e.target.value }))}
+              className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-orange-400 focus:border-transparent" />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs font-medium text-gray-500">Turno desde</label>
+            <input type="time" value={nuevoTurno.desde} onChange={e => setNuevoTurno(t => ({ ...t, desde: e.target.value }))}
+              className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-orange-400 focus:border-transparent" />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs font-medium text-gray-500">Turno hasta</label>
+            <input type="time" value={nuevoTurno.hasta} onChange={e => setNuevoTurno(t => ({ ...t, hasta: e.target.value }))}
+              className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-orange-400 focus:border-transparent" />
+          </div>
+          <div className="flex items-end">
+            <button onClick={addTurno}
+              disabled={!nuevoTurno.fecha || !nuevoTurno.desde || !nuevoTurno.hasta}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-sm font-medium transition-colors">
+              <Plus size={14} /> Agregar
+            </button>
+          </div>
+        </div>
+
+        {/* Lista de turnos */}
+        {turnosOrdenados.length === 0 ? (
+          <p className="text-center text-sm text-gray-400 py-4">
+            No hay turnos cargados. Cuando cargues tus horarios de trabajo, esas horas no van a aparecer disponibles para reservas.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {turnosOrdenados.map(t => (
+              <div key={t.id} className="flex items-center justify-between p-3 bg-orange-50 dark:bg-orange-900/10 border border-orange-100 dark:border-orange-900/30 rounded-xl">
+                <div>
+                  <p className="text-sm font-medium text-gray-900 dark:text-white">
+                    {formatDate(t.fecha)} · <span className="text-orange-600 dark:text-orange-400">{t.desde} a {t.hasta}</span>
+                  </p>
+                  {t.descripcion && <p className="text-xs text-gray-400">{t.descripcion}</p>}
+                </div>
+                <button onClick={() => dispatch({ type: 'DELETE_TURNO_PRINCIPAL', id: t.id })}
+                  className="p-1.5 rounded-lg hover:bg-orange-100 dark:hover:bg-orange-900/30 text-orange-400 hover:text-orange-600 transition-colors">
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Bloqueos */}

@@ -1,39 +1,102 @@
 import { useState, useMemo } from 'react';
-import { CheckCircle, Calendar, Clock } from 'lucide-react';
+import { CheckCircle, Calendar, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { genId } from '../../utils/storage';
 import { TIPO_SESION } from '../../data/mockData';
 
 const HORAS = ['09:00','10:00','11:00','12:00','14:00','15:00','16:00','17:00','18:00'];
+const DIAS_LABEL = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const DIAS_LARGO = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+
+// Verifica si una hora (ej "10:00") cae dentro de un turno de trabajo principal
+function horaEnTurno(hora, turnos, fecha) {
+  return turnos
+    .filter(t => t.fecha === fecha)
+    .some(t => hora >= t.desde && hora < t.hasta);
+}
+
+// Obtiene el lunes de la semana de una fecha dada
+function lunesDeLaSemana(fecha) {
+  const d = new Date(fecha + 'T00:00:00');
+  const dia = d.getDay(); // 0=dom, 1=lun...
+  const diff = dia === 0 ? -6 : 1 - dia;
+  d.setDate(d.getDate() + diff);
+  return d;
+}
+
+function fechaStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
 
 export default function Reservar() {
   const { state, dispatch } = useApp();
+  const today = new Date().toISOString().split('T')[0];
   const [form, setForm] = useState({ nombre: '', telefono: '', instagram: '', tipo: '', fecha: '', hora: '', mensaje: '' });
   const [enviado, setEnviado] = useState(false);
   const [errors, setErrors] = useState({});
 
+  // Semana mostrada en el calendario de disponibilidad
+  const [semanaBase, setSemanaBase] = useState(() => lunesDeLaSemana(today));
+
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
-  const horasDisponibles = useMemo(() => {
-    if (!form.fecha) return HORAS;
-    // Filtrar horas ya ocupadas
-    const ocupadas = state.sesiones
-      .filter(s => s.fecha === form.fecha && s.estado !== 'Cancelada')
-      .map(s => s.hora);
-    // Verificar bloqueos
-    const bloqueado = state.bloqueos.some(b => form.fecha >= b.desde && form.fecha <= b.hasta);
-    if (bloqueado) return [];
-    return HORAS.filter(h => !ocupadas.includes(h));
-  }, [form.fecha, state.sesiones, state.bloqueos]);
+  // Los 7 días de la semana visible
+  const diasSemana = useMemo(() => {
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(semanaBase);
+      d.setDate(semanaBase.getDate() + i);
+      return { fecha: fechaStr(d), label: DIAS_LABEL[d.getDay()], num: d.getDate(), mes: d.getMonth() };
+    });
+  }, [semanaBase]);
 
-  const esDiaLaboral = useMemo(() => {
-    if (!form.fecha) return true;
-    const d = new Date(form.fecha + 'T00:00:00');
-    const diasMap = [0, 1, 2, 3, 4, 5, 6]; // dom=0
-    const keys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+  const navSemana = (dir) => {
+    setSemanaBase(prev => {
+      const d = new Date(prev);
+      d.setDate(d.getDate() + dir * 7);
+      return d;
+    });
+  };
+
+  // Para una fecha, calcula las horas disponibles
+  const calcHorasDisponibles = (fecha) => {
+    if (!fecha) return HORAS;
+    const keys = ['domingo','lunes','martes','miercoles','jueves','viernes','sabado'];
+    const d = new Date(fecha + 'T00:00:00');
     const key = keys[d.getDay()];
-    return state.horarioLaboral[key]?.activo ?? false;
-  }, [form.fecha, state.horarioLaboral]);
+    const diaLaboral = state.horarioLaboral[key];
+    if (!diaLaboral?.activo) return [];
+    const bloqueado = (state.bloqueos || []).some(b => fecha >= b.desde && fecha <= b.hasta);
+    if (bloqueado) return [];
+    const ocupadas = state.sesiones
+      .filter(s => s.fecha === fecha && s.estado !== 'Cancelada')
+      .map(s => s.hora);
+    const turnos = state.turnosPrincipal || [];
+    return HORAS.filter(h => {
+      if (ocupadas.includes(h)) return false;
+      if (horaEnTurno(h, turnos, fecha)) return false;
+      if (diaLaboral.desde && h < diaLaboral.desde) return false;
+      if (diaLaboral.hasta && h >= diaLaboral.hasta) return false;
+      return true;
+    });
+  };
+
+  const horasDisponibles = useMemo(() => calcHorasDisponibles(form.fecha), [form.fecha, state]);
+
+  // Info de disponibilidad de cada día de la semana visible
+  const disponibilidadSemana = useMemo(() => {
+    return diasSemana.map(({ fecha, label, num, mes }) => {
+      const horas = calcHorasDisponibles(fecha);
+      const pasado = fecha < today;
+      return { fecha, label, num, mes, horas, pasado, disponible: !pasado && horas.length > 0 };
+    });
+  }, [diasSemana, state, today]);
+
+  const handleSeleccionarSlot = (fecha, hora) => {
+    setForm(f => ({ ...f, fecha, hora }));
+    // Scroll al formulario
+    document.getElementById('formulario-reserva')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const validate = () => {
     const e = {};
@@ -76,17 +139,92 @@ export default function Reservar() {
     );
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const semanaLabel = (() => {
+    const inicio = diasSemana[0];
+    const fin = diasSemana[6];
+    if (inicio.mes === fin.mes) return `${inicio.num} al ${fin.num} de ${MESES[inicio.mes]}`;
+    return `${inicio.num} de ${MESES[inicio.mes]} al ${fin.num} de ${MESES[fin.mes]}`;
+  })();
 
   return (
     <div>
       <div className="bg-gradient-to-br from-gray-950 via-purple-950 to-gray-950 py-20 px-4 text-center">
         <h1 className="text-4xl sm:text-5xl font-bold text-white mb-4">Reservar sesión</h1>
-        <p className="text-white/70 text-lg">Completá el formulario y te confirmamos a la brevedad</p>
+        <p className="text-white/70 text-lg">Elegí un horario disponible o completá el formulario</p>
       </div>
 
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-16">
-        <form onSubmit={handleSubmit} className="space-y-5">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12 space-y-8">
+
+        {/* Disponibilidad semanal */}
+        <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden">
+          <div className="flex items-center justify-between p-4 border-b border-gray-100 dark:border-gray-800">
+            <button onClick={() => navSemana(-1)}
+              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 transition-colors">
+              <ChevronLeft size={18} />
+            </button>
+            <div className="text-center">
+              <p className="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Disponibilidad</p>
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{semanaLabel}</h2>
+            </div>
+            <button onClick={() => navSemana(1)}
+              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 transition-colors">
+              <ChevronRight size={18} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 divide-x divide-gray-50 dark:divide-gray-800">
+            {disponibilidadSemana.map(({ fecha, label, num, horas, pasado, disponible }) => {
+              const esSeleccionado = form.fecha === fecha;
+              return (
+                <div key={fecha}
+                  className={`flex flex-col items-center py-3 px-1 ${pasado ? 'opacity-40' : ''}`}>
+                  <span className="text-xs text-gray-400 uppercase mb-1">{label}</span>
+                  <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold mb-2
+                    ${esSeleccionado ? 'bg-fuchsia-600 text-white' : 'text-gray-700 dark:text-gray-300'}`}>
+                    {num}
+                  </span>
+                  {!pasado && horas.length === 0 && (
+                    <span className="text-[10px] text-gray-400 text-center leading-tight">Sin<br/>disp.</span>
+                  )}
+                  {!pasado && horas.length > 0 && (
+                    <div className="flex flex-col gap-1 w-full">
+                      {horas.slice(0, 4).map(h => (
+                        <button key={h}
+                          onClick={() => handleSeleccionarSlot(fecha, h)}
+                          className={`text-[11px] rounded-lg py-1 font-medium transition-colors w-full
+                            ${esSeleccionado && form.hora === h
+                              ? 'bg-fuchsia-600 text-white'
+                              : 'bg-fuchsia-50 dark:bg-fuchsia-900/20 text-fuchsia-700 dark:text-fuchsia-300 hover:bg-fuchsia-100 dark:hover:bg-fuchsia-900/40'
+                            }`}>
+                          {h}
+                        </button>
+                      ))}
+                      {horas.length > 4 && (
+                        <button
+                          onClick={() => setForm(f => ({ ...f, fecha, hora: '' }))}
+                          className="text-[10px] text-gray-400 hover:text-fuchsia-600 transition-colors">
+                          +{horas.length - 4} más
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="px-4 pb-3 pt-1 flex items-center gap-4 border-t border-gray-50 dark:border-gray-800">
+            <div className="flex items-center gap-1.5 text-xs text-gray-400">
+              <div className="w-3 h-3 rounded bg-fuchsia-100 dark:bg-fuchsia-900/30" /> Disponible
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-gray-400">
+              <div className="w-3 h-3 rounded bg-fuchsia-600" /> Seleccionado
+            </div>
+          </div>
+        </div>
+
+        {/* Formulario */}
+        <form id="formulario-reserva" onSubmit={handleSubmit} className="space-y-5">
           {/* Datos personales */}
           <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-6 space-y-4">
             <h2 className="font-semibold text-gray-900 dark:text-white">Tus datos</h2>
@@ -127,38 +265,50 @@ export default function Reservar() {
             <h2 className="font-semibold text-gray-900 dark:text-white flex items-center gap-2">
               <Calendar size={16} className="text-fuchsia-500" /> Fecha y hora
             </h2>
-            <div className="flex flex-col gap-1">
-              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Fecha *</label>
-              <input type="date" min={today} value={form.fecha} onChange={e => { set('fecha', e.target.value); set('hora', ''); }}
-                className={`px-3 py-2.5 rounded-xl border text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white outline-none focus:ring-2 focus:border-transparent ${errors.fecha ? 'border-red-400 focus:ring-red-400' : 'border-gray-200 dark:border-gray-700 focus:ring-fuchsia-500'}`} />
-              {errors.fecha && <p className="text-xs text-red-500">{errors.fecha}</p>}
-            </div>
 
-            {form.fecha && !esDiaLaboral && (
-              <div className="bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800 rounded-xl p-3 text-sm text-red-600 dark:text-red-400">
-                Este día no está disponible. Por favor elegí otra fecha.
+            {form.fecha && form.hora ? (
+              <div className="flex items-center justify-between bg-fuchsia-50 dark:bg-fuchsia-900/20 rounded-xl p-3">
+                <div>
+                  <p className="text-sm font-semibold text-fuchsia-800 dark:text-fuchsia-200">
+                    {DIAS_LARGO[new Date(form.fecha + 'T00:00:00').getDay()]} {form.fecha.split('-').reverse().join('/')} · {form.hora}hs
+                  </p>
+                  <p className="text-xs text-fuchsia-500">Turno seleccionado</p>
+                </div>
+                <button type="button" onClick={() => set('hora', '')}
+                  className="text-xs text-fuchsia-400 hover:text-fuchsia-600 underline">Cambiar</button>
               </div>
-            )}
+            ) : (
+              <>
+                <div className="flex flex-col gap-1">
+                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Fecha *</label>
+                  <input type="date" min={today} value={form.fecha} onChange={e => { set('fecha', e.target.value); set('hora', ''); }}
+                    className={`px-3 py-2.5 rounded-xl border text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white outline-none focus:ring-2 focus:border-transparent ${errors.fecha ? 'border-red-400 focus:ring-red-400' : 'border-gray-200 dark:border-gray-700 focus:ring-fuchsia-500'}`} />
+                  {errors.fecha && <p className="text-xs text-red-500">{errors.fecha}</p>}
+                </div>
 
-            {form.fecha && esDiaLaboral && (
-              <div>
-                <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-2">
-                  <Clock size={13} className="inline mr-1" /> Horario disponible *
-                </label>
-                {horasDisponibles.length === 0 ? (
-                  <p className="text-sm text-red-500">No hay horarios disponibles para este día. Elegí otra fecha.</p>
-                ) : (
-                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                    {horasDisponibles.map(h => (
-                      <button key={h} type="button" onClick={() => set('hora', h)}
-                        className={`py-2.5 rounded-xl text-sm font-medium transition-colors ${form.hora === h ? 'bg-fuchsia-600 text-white' : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-fuchsia-50 dark:hover:bg-fuchsia-900/20 hover:text-fuchsia-600'}`}>
-                        {h}
-                      </button>
-                    ))}
+                {form.fecha && horasDisponibles.length === 0 && (
+                  <div className="bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800 rounded-xl p-3 text-sm text-red-600 dark:text-red-400">
+                    Este día no tiene horarios disponibles. Por favor elegí otra fecha.
                   </div>
                 )}
-                {errors.hora && <p className="text-xs text-red-500 mt-1">{errors.hora}</p>}
-              </div>
+
+                {form.fecha && horasDisponibles.length > 0 && (
+                  <div>
+                    <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-2">
+                      <Clock size={13} className="inline mr-1" /> Horario disponible *
+                    </label>
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                      {horasDisponibles.map(h => (
+                        <button key={h} type="button" onClick={() => set('hora', h)}
+                          className={`py-2.5 rounded-xl text-sm font-medium transition-colors ${form.hora === h ? 'bg-fuchsia-600 text-white' : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-fuchsia-50 dark:hover:bg-fuchsia-900/20 hover:text-fuchsia-600'}`}>
+                          {h}
+                        </button>
+                      ))}
+                    </div>
+                    {errors.hora && <p className="text-xs text-red-500 mt-1">{errors.hora}</p>}
+                  </div>
+                )}
+              </>
             )}
           </div>
 

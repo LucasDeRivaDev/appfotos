@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Trash2, Pencil } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
@@ -15,9 +15,9 @@ export default function Calendario() {
   const [año, setAño] = useState(now.getFullYear());
   const [mes, setMes] = useState(now.getMonth());
   const [modalOpen, setModalOpen] = useState(false);
+  const [sesionEditando, setSesionEditando] = useState(null);
   const [fechaSeleccionada, setFechaSeleccionada] = useState(null);
   const [diaDetalle, setDiaDetalle] = useState(null);
-  const [vista, setVista] = useState('mes');
 
   const navMes = (dir) => {
     let m = mes + dir, a = año;
@@ -70,24 +70,47 @@ export default function Calendario() {
 
   const handleClickDia = (n) => {
     const sesiones = sesionesPorDia[n] || [];
+    const f = `${año}-${String(mes + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
     if (sesiones.length > 0) setDiaDetalle({ dia: n, sesiones });
-    else {
-      const f = `${año}-${String(mes + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
-      setFechaSeleccionada(f);
-      setModalOpen(true);
-    }
+    else { setFechaSeleccionada(f); setSesionEditando(null); setModalOpen(true); }
   };
 
-  const handleSave = (data) => { addSesion(data); setModalOpen(false); };
+  const handleSave = (data) => {
+    if (sesionEditando) {
+      dispatch({ type: 'UPDATE_SESION', payload: { ...sesionEditando, ...data } });
+    } else {
+      addSesion(data);
+    }
+    setModalOpen(false);
+    setSesionEditando(null);
+    setDiaDetalle(null);
+  };
 
-  const sesionesToday = sesionesPorDia[now.getDate()] || [];
+  const handleEliminar = (sesion) => {
+    if (!confirm(`¿Eliminar la sesión de ${sesion.cliente}?`)) return;
+    dispatch({ type: 'DELETE_SESION', id: sesion.id });
+    // Actualizar el modal de detalle quitando la sesión eliminada
+    setDiaDetalle(prev => {
+      if (!prev) return null;
+      const restantes = prev.sesiones.filter(s => s.id !== sesion.id);
+      return restantes.length > 0 ? { ...prev, sesiones: restantes } : null;
+    });
+  };
+
+  const handleEditar = (sesion) => {
+    setSesionEditando(sesion);
+    setFechaSeleccionada(sesion.fecha);
+    setDiaDetalle(null);
+    setModalOpen(true);
+  };
+
   const todayStr = now.toISOString().split('T')[0];
 
   return (
     <div className="space-y-5 max-w-6xl">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Calendario</h1>
-        <button onClick={() => { setFechaSeleccionada(todayStr); setModalOpen(true); }}
+        <button onClick={() => { setFechaSeleccionada(todayStr); setSesionEditando(null); setModalOpen(true); }}
           className="flex items-center gap-2 px-4 py-2.5 bg-fuchsia-600 hover:bg-fuchsia-700 text-white rounded-xl text-sm font-medium transition-colors">
           <Plus size={16} /> Nueva sesión
         </button>
@@ -150,12 +173,13 @@ export default function Calendario() {
         ))}
       </div>
 
-      {/* Modal nueva sesión */}
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Nueva sesión" size="lg">
+      {/* Modal nueva / editar sesión */}
+      <Modal open={modalOpen} onClose={() => { setModalOpen(false); setSesionEditando(null); }}
+        title={sesionEditando ? 'Editar sesión' : 'Nueva sesión'} size="lg">
         <SesionForm
-          initial={fechaSeleccionada ? { fecha: fechaSeleccionada } : undefined}
+          initial={sesionEditando || (fechaSeleccionada ? { fecha: fechaSeleccionada } : undefined)}
           onSave={handleSave}
-          onCancel={() => setModalOpen(false)}
+          onCancel={() => { setModalOpen(false); setSesionEditando(null); }}
         />
       </Modal>
 
@@ -165,15 +189,35 @@ export default function Calendario() {
         <div className="space-y-3">
           {diaDetalle?.sesiones.map(s => (
             <div key={s.id} className="p-3 bg-gray-50 dark:bg-gray-800 rounded-xl">
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex items-start justify-between gap-2 mb-1">
                 <p className="font-medium text-gray-900 dark:text-white">{s.cliente}</p>
-                <Badge label={s.estado} />
+                <div className="flex items-center gap-1 shrink-0">
+                  <Badge label={s.estado} />
+                  <button
+                    onClick={() => handleEditar(s)}
+                    className="p-1.5 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-400 hover:text-blue-600 transition-colors"
+                    title="Editar sesión">
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    onClick={() => handleEliminar(s)}
+                    className="p-1.5 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 text-red-400 hover:text-red-600 transition-colors"
+                    title="Eliminar sesión">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               </div>
               <p className="text-sm text-gray-500">{s.hora} · {s.duracion}hs · {s.tipo}</p>
               <p className="text-sm text-gray-500">{s.ubicacion}</p>
             </div>
           ))}
-          <button onClick={() => { const f = `${año}-${String(mes+1).padStart(2,'0')}-${String(diaDetalle.dia).padStart(2,'0')}`; setFechaSeleccionada(f); setDiaDetalle(null); setModalOpen(true); }}
+          <button onClick={() => {
+            const f = `${año}-${String(mes+1).padStart(2,'0')}-${String(diaDetalle.dia).padStart(2,'0')}`;
+            setFechaSeleccionada(f);
+            setSesionEditando(null);
+            setDiaDetalle(null);
+            setModalOpen(true);
+          }}
             className="w-full py-2.5 rounded-xl border-2 border-dashed border-gray-200 dark:border-gray-700 text-sm text-gray-400 hover:text-fuchsia-600 hover:border-fuchsia-300 transition-colors flex items-center justify-center gap-2">
             <Plus size={14} /> Agregar sesión este día
           </button>

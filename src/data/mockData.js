@@ -80,6 +80,7 @@ export const initialData = {
     domingo: { activo: false, desde: '', hasta: '' },
   },
   bloqueos: [],
+  turnosPrincipal: [],
   reservasSolicitudes: [],
   configuracion: {
     nombreEstudio: 'Estudio Fotográfico',
